@@ -1,7 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js';
-import { IntonationCheck } from './intonation.js';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=4';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=4';
+import { IntonationCheck } from './intonation.js?v=4';
 
+const VERSION = 4;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
@@ -46,6 +47,7 @@ const els = {
   a4Up: $('a4-up'),
   gauge: $('gauge'),
   level: $('level'),
+  debug: $('debug'),
   mode: $('mode'),
   into: $('into'),
   steps: $('into-steps'),
@@ -213,6 +215,8 @@ function tick(now) {
   for (let i = 0; i < audio.buf.length; i++) sumSq += audio.buf[i] * audio.buf[i];
   const level = Math.sqrt(sumSq / audio.buf.length);
   loudest = Math.max(loudest, level);
+  const track = audio.stream.getAudioTracks()[0];
+  els.debug.textContent = `v${VERSION} · audio ${audio.ctx.state} · ${audio.ctx.sampleRate} Hz · mic ${track?.readyState}${track?.muted ? ' (muted)' : ''} · level ${level.toFixed(4)} · peak ${loudest.toFixed(4)}`;
   els.level.style.width = `${Math.min(100, Math.sqrt(level / 0.3) * 100)}%`;
   if (loudest < 1e-5 && now - startedAt > 3000) {
     els.hint.textContent = audio.ctx.state !== 'running'
@@ -355,6 +359,7 @@ async function start() {
     return;
   }
   await Promise.race([resumed, new Promise((r) => setTimeout(r, 1000))]);
+  if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
   const src = ctx.createMediaStreamSource(audio.stream);
   audio.analyser = ctx.createAnalyser();
   audio.analyser.smoothingTimeConstant = 0;

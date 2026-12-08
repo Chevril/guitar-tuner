@@ -5,7 +5,7 @@
 // The fretted note is compared with the harmonic. Sharp means the string is too
 // short, so the saddle moves back (away from the neck); flat means it moves forward.
 
-import { midiToFreq, centsBetween } from './pitch.js';
+import { midiToFreq, centsBetween } from './pitch.js?v=4';
 
 export const IN_TUNE_CENTS = 3;
 const WINDOW = 12;        // readings needed (about half a second)

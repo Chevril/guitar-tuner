@@ -82,3 +82,4 @@ footer { display: flex; justify-content: space-between; align-items: center; col
 .scale select { flex: 1; padding: 8px 10px; font-size: 15px; }
 .meter { height: 4px; background: #2c333d; border-radius: 2px; margin-top: 10px; overflow: hidden; }
 .level { height: 100%; width: 0; background: var(--muted); transition: width .05s linear; }
+.debug { text-align: center; color: #4a5361; font-size: 11px; margin: 0; font-variant-numeric: tabular-nums; }
