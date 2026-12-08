@@ -75,4 +75,20 @@ const feedN = (chk, f, n = 12, jitter = 1) => {
   assert.equal(chk.step, 'done', 'outliers trimmed');
   assert.ok(Math.abs(chk.result(648).cents) < 2);
 }
+// Skipping forward by hand.
+{
+  const chk = new IntonationCheck(40);
+  chk.advance(null); // nothing heard yet: assume the open string is in tune
+  assert.equal(chk.step, 'fretted');
+  assert.ok(Math.abs(chk.open - midiToFreq(40)) < 1e-9);
+  chk.advance(chk.open * 1.5); // a wrong note can't be used for the fretted step
+  assert.equal(chk.step, 'fretted');
+  chk.advance(at(chk.open * 2, -9));
+  assert.equal(chk.step, 'done');
+  assert.equal(chk.result(648).advice, 'forward');
+
+  const chk2 = new IntonationCheck(45);
+  chk2.advance(at(midiToFreq(45), 6)); // a slightly sharp open reading is used as-is
+  assert.ok(Math.abs(chk2.open - at(midiToFreq(45), 6)) < 1e-9);
+}
 console.log('ok: intonation tests passed');

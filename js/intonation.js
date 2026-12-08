@@ -5,12 +5,12 @@
 // the string is too short, so the saddle moves back (away from the neck); flat means
 // it moves forward.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=7';
+import { midiToFreq, centsBetween } from './pitch.js?v=8';
 
 export const IN_TUNE_CENTS = 3;
-const WINDOW = 10;        // readings needed (about 0.4 s)
-const TRIM = 2;           // ignore this many outliers at each end of the window
-const MAX_SPREAD = 6;     // cents: how steady the rest must be to capture it
+const WINDOW = 6;         // readings needed (about 0.25 s)
+const TRIM = 1;           // ignore this many outliers at each end of the window
+const MAX_SPREAD = 8;     // cents: how steady the rest must be to capture it
 const MAX_OFF_TARGET = 80; // cents: further than this is probably the wrong note
 
 export const STEPS = ['open', 'fretted', 'done'];
@@ -40,6 +40,24 @@ export class IntonationCheck {
   // After a capture the old note may still be ringing (a harmonic sounds just like
   // the fretted note), so wait for silence or a fresh pluck before listening again.
   silence() { this.readings = []; this.awaitingNewNote = false; this.quietest = Infinity; }
+
+  // Move on by hand. On the open step, use the given reading if it's close to the
+  // open note, otherwise assume the string is in tune. On the fretted step, use the
+  // given reading if it's close to the octave.
+  advance(freq) {
+    const target = this.target();
+    const near = freq && Math.abs(centsBetween(freq, target)) <= MAX_OFF_TARGET;
+    if (this.step === 'open') {
+      this.open = near ? freq : target;
+      this.step = 'fretted';
+    } else if (this.step === 'fretted' && near) {
+      this.fretted = freq;
+      this.step = 'done';
+    } else return;
+    this.readings = [];
+    this.awaitingNewNote = true;
+    this.quietest = Infinity;
+  }
 
   // Feed one detected frequency and its loudness (RMS).
   // Returns { cents, captured, wrongNote, waiting }.

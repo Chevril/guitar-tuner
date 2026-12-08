@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=7';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=7';
-import { IntonationCheck } from './intonation.js?v=7';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=8';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=8';
+import { IntonationCheck } from './intonation.js?v=8';
 
-const VERSION = 7;
+const VERSION = 8;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
@@ -16,6 +16,7 @@ const state = {
   a4: 440,
   lockedString: null, // index into tuning notes, or null for auto
   mode: 'tune', // or 'intonation'
+  sound: true,
   scale: { guitar: 648, guitar7: 648, bass: 864, bass5: 864 }, // mm
   listening: false,
 };
@@ -28,6 +29,11 @@ let lastCompute = 0;
 let check = null;
 let startedAt = 0;
 let loudest = 0;
+// Each pluck: its loudest level, the quietest level since, and whether we've
+// already called it in tune (then the display holds until the next pluck).
+const pluck = { peak: 0, quietest: Infinity, latched: false, latchedAt: 0, inTuneFrames: 0 };
+const IN_TUNE_FRAMES = 4; // about 0.16 s steady within ±3 cents
+const TAIL = 0.15;        // below 15% of the pluck's peak, the note is fading: ignore it
 let noiseFloor = 0; // slowly tracked background level, so quiet mics still work // highest input level seen since starting // IntonationCheck while in intonation mode
 
 const $ = (id) => document.getElementById(id);
@@ -48,6 +54,8 @@ const els = {
   gauge: $('gauge'),
   level: $('level'),
   debug: $('debug'),
+  sound: $('sound'),
+  advance: $('into-advance'),
   mode: $('mode'),
   into: $('into'),
   steps: $('into-steps'),
@@ -64,18 +72,20 @@ function loadSettings() {
     if (currentTunings().some((t) => t.id === saved.tuningId)) state.tuningId = saved.tuningId;
     if (saved.a4 >= 415 && saved.a4 <= 466) state.a4 = saved.a4;
     if (saved.scale) Object.assign(state.scale, saved.scale);
+    if (saved.sound === false) state.sound = false;
   } catch { /* ignore bad saved data */ }
 }
 
 function saveSettings() {
-  const { instrument, tuningId, a4, scale } = state;
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ instrument, tuningId, a4, scale }));
+  const { instrument, tuningId, a4, scale, sound } = state;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ instrument, tuningId, a4, scale, sound }));
 }
 
 const currentTunings = () => INSTRUMENTS[state.instrument].tunings;
 const currentTuning = () => currentTunings().find((t) => t.id === state.tuningId) || currentTunings()[0];
 
 function renderControls() {
+  pluck.latched = false;
   for (const btn of els.instrument.querySelectorAll('button')) {
     btn.setAttribute('aria-pressed', btn.dataset.instrument === state.instrument);
   }
@@ -164,12 +174,29 @@ function moveNeedle(cents) {
   return shownCents;
 }
 
+// A short two-note chime through the speaker.
+function ping() {
+  if (!state.sound || !audio.ctx) return;
+  const ctx = audio.ctx, t0 = ctx.currentTime;
+  [[1568, 0], [2093, 0.09]].forEach(([freq, delay]) => {
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t0 + delay);
+    gain.gain.exponentialRampToValueAtTime(0.5, t0 + delay + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + delay + 0.45);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0 + delay);
+    osc.stop(t0 + delay + 0.5);
+  });
+}
+
 function median(arr) {
   const s = [...arr].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
 }
 
-function showReading(freq) {
+function showReading(freq, now) {
   const t = currentTuning();
   const idx = pickString(freq);
   const target = midiToFreq(t.notes[idx], state.a4);
@@ -189,6 +216,20 @@ function showReading(freq) {
   els.freq.textContent = `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz`;
 
   const targetName = noteName(t.notes[idx], t.flats);
+  pluck.inTuneFrames = Math.abs(cents) <= IN_TUNE_CENTS ? pluck.inTuneFrames + 1 : 0;
+  if (pluck.inTuneFrames >= IN_TUNE_FRAMES) {
+    // Steady and in tune: call it, ping, and hold the result.
+    Object.assign(pluck, { latched: true, latchedAt: now });
+    shownCents = cents;
+    moveNeedle(cents);
+    els.gauge.classList.add('in-tune');
+    els.gauge.classList.remove('off');
+    els.cents.textContent = `${cents > 0.5 ? '+' : ''}${Math.round(cents)}¢`;
+    els.hint.textContent = `✓ ${targetName} is in tune`;
+    ping();
+    renderStringsActive(idx);
+    return;
+  }
   if (inTune) els.hint.textContent = `${targetName} is in tune`;
   else if (cents < -50) els.hint.textContent = `Well below ${targetName}. Tighten`;
   else if (cents > 50) els.hint.textContent = `Well above ${targetName}. Loosen`;
@@ -202,6 +243,8 @@ function renderStringsActive(idx) {
 }
 
 function showSilence() {
+  pluck.latched = false;
+  pluck.inTuneFrames = 0;
   els.gauge.classList.remove('in-tune', 'off');
   els.needle.style.transform = 'rotate(0deg)';
   shownCents = 0;
@@ -260,13 +303,30 @@ function tick(now) {
     downsample: isBass ? 2 : 1,
   });
 
-  if (result) {
+  // Spot a fresh pluck: a clear jump above the quietest level since the last one.
+  if (level > threshold * 2 && level > pluck.quietest * 2) {
+    Object.assign(pluck, { peak: level, quietest: level, latched: false, inTuneFrames: 0 });
+    recent.length = 0; // forget the previous note
+  } else {
+    pluck.peak = Math.max(pluck.peak, level);
+    pluck.quietest = Math.min(pluck.quietest, level);
+  }
+  const fading = level < pluck.peak * TAIL;
+
+  // Once a string has been called in tune, hold that result until the next pluck
+  // (or a few seconds), instead of following the note as it dies away.
+  if (pluck.latched) {
+    if (now - pluck.latchedAt > 4000) { pluck.latched = false; showSilence(); }
+    return;
+  }
+
+  if (result && !fading) {
     lastHeard = now;
     recent.push(result.freq);
-    if (recent.length > 7) recent.shift();
+    if (recent.length > 5) recent.shift();
     const freq = median(recent);
     if (check) showIntonationReading(freq, result.rms);
-    else showReading(freq);
+    else showReading(freq, now);
   } else if (now - lastHeard > 600) {
     recent.length = 0;
     check?.silence();
@@ -299,6 +359,8 @@ function renderSteps() {
       li.prepend(span);
     }
   });
+  els.advance.disabled = check.step === 'done';
+  els.advance.textContent = check.step === 'open' ? 'Skip to 12th fret' : 'Use this note';
   const r = check.result(state.scale[state.instrument]);
   els.result.hidden = !r;
   if (!r) return;
@@ -323,6 +385,7 @@ function showIntonationReading(freq, rms) {
   const res = check.feed(freq, rms);
   if (check.step !== before) {
     recent.length = 0; // start the next step with a clean median filter
+    ping();
     renderSteps();
   }
   const target = check.target() ?? check.fretted;
@@ -437,6 +500,29 @@ els.next.addEventListener('click', () => {
   startCheck();
   renderStrings();
 });
+els.advance.addEventListener('click', () => {
+  if (!check || check.step === 'done') return;
+  const before = check.step;
+  check.advance(recent.length ? median(recent) : null);
+  if (check.step === before) {
+    els.hint.textContent = 'Play the fretted 12th first, then tap Use this note';
+    return;
+  }
+  recent.length = 0;
+  renderSteps();
+  updateHintIdle();
+});
+els.sound.addEventListener('click', () => {
+  state.sound = !state.sound;
+  saveSettings();
+  renderSound();
+  if (state.sound) ping();
+});
+function renderSound() {
+  els.sound.textContent = state.sound ? '🔔 Sound on' : '🔕 Sound off';
+  els.sound.setAttribute('aria-pressed', state.sound);
+}
+
 els.scale.addEventListener('change', () => {
   state.scale[state.instrument] = Number(els.scale.value);
   saveSettings();
@@ -480,3 +566,4 @@ document.addEventListener('visibilitychange', () => {
 
 loadSettings();
 renderControls();
+renderSound();
