@@ -5,11 +5,12 @@
 // the string is too short, so the saddle moves back (away from the neck); flat means
 // it moves forward.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=6';
+import { midiToFreq, centsBetween } from './pitch.js?v=7';
 
 export const IN_TUNE_CENTS = 3;
-const WINDOW = 12;        // readings needed (about half a second)
-const MAX_SPREAD = 5;     // cents: how steady the note must be to capture it
+const WINDOW = 10;        // readings needed (about 0.4 s)
+const TRIM = 2;           // ignore this many outliers at each end of the window
+const MAX_SPREAD = 6;     // cents: how steady the rest must be to capture it
 const MAX_OFF_TARGET = 80; // cents: further than this is probably the wrong note
 
 export const STEPS = ['open', 'fretted', 'done'];
@@ -26,7 +27,7 @@ export class IntonationCheck {
     this.fretted = null;
     this.readings = [];
     this.awaitingNewNote = false;
-    this.lastRms = 0;
+    this.quietest = Infinity;
   }
 
   // The frequency the current step is aiming for.
@@ -38,7 +39,7 @@ export class IntonationCheck {
 
   // After a capture the old note may still be ringing (a harmonic sounds just like
   // the fretted note), so wait for silence or a fresh pluck before listening again.
-  silence() { this.readings = []; this.awaitingNewNote = false; this.lastRms = 0; }
+  silence() { this.readings = []; this.awaitingNewNote = false; this.quietest = Infinity; }
 
   // Feed one detected frequency and its loudness (RMS).
   // Returns { cents, captured, wrongNote, waiting }.
@@ -46,9 +47,11 @@ export class IntonationCheck {
     const target = this.target();
     if (!target) return { cents: 0, captured: false, wrongNote: false };
     const cents = centsBetween(freq, target);
-    const plucked = this.lastRms > 0 && rms > this.lastRms * 1.8;
-    this.lastRms = rms;
     if (this.awaitingNewNote) {
+      // A fresh pluck is a clear rise above the quietest level since the last capture.
+      // (A pluck can take a few readings to build up, so don't compare frame to frame.)
+      this.quietest = Math.min(this.quietest, rms);
+      const plucked = rms > this.quietest * 2;
       if (!plucked) return { cents, captured: false, wrongNote: Math.abs(cents) > MAX_OFF_TARGET, waiting: true };
       this.awaitingNewNote = false;
     }
@@ -60,8 +63,9 @@ export class IntonationCheck {
     if (this.readings.length > WINDOW) this.readings.shift();
     if (this.readings.length < WINDOW) return { cents, captured: false, wrongNote: false };
 
-    const centsList = this.readings.map((f) => centsBetween(f, target));
-    const spread = Math.max(...centsList) - Math.min(...centsList);
+    const centsList = this.readings.map((f) => centsBetween(f, target)).sort((a, b) => a - b);
+    const core = centsList.slice(TRIM, centsList.length - TRIM);
+    const spread = core[core.length - 1] - core[0];
     if (spread > MAX_SPREAD) return { cents, captured: false, wrongNote: false };
 
     const steady = median(this.readings);
@@ -76,6 +80,7 @@ export class IntonationCheck {
     }
     this.readings = [];
     this.awaitingNewNote = true;
+    this.quietest = Infinity;
     return { cents: steadyCents, captured: true, wrongNote: false };
   }
 

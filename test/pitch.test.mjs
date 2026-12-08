@@ -60,3 +60,26 @@ console.log(`ok: ${count} cases, worst error ${worst.toFixed(3)} cents`);
   assert.equal(detectPitch(hiss, SR, { minRms: 0.00015, minClarity: 0.85 }), null, 'quiet hiss ignored');
   console.log('ok: quiet input');
 }
+
+// Fretted 12th with the open string ringing along: the constrained search finds the fretted note.
+{
+  const open = midiToFreq(40), fretted = open * 2 * Math.pow(2, 8 / 1200);
+  const a = pluck(open, 4096, { phase: 0.3 }), b = pluck(fretted, 4096, { phase: 1.1 });
+  const mix = a.map((v, i) => 0.25 * v + b[i]); // open string ringing along quietly
+  const target = open * 2;
+  const r = detectPitch(mix, SR, { minFreq: target * 0.75, maxFreq: target * 1.33, minClarity: 0.75, narrow: true });
+  assert.ok(r, 'fretted note found');
+  assert.ok(Math.abs(centsBetween(r.freq, fretted)) < 2, `fretted read ${centsBetween(r.freq, fretted).toFixed(2)} cents off`);
+  console.log('ok: fretted 12th with open string ringing');
+}
+
+// Narrow search on every intonation target (open strings and 12th frets) stays accurate.
+for (const midi of [23, 28, 35, 40, 45, 50, 55, 59, 64]) {
+  for (const t of [midiToFreq(midi), midiToFreq(midi) * 2]) {
+    const f = t * Math.pow(2, 7 / 1200);
+    const ds = t < 250 ? 2 : 1;
+    const r = detectPitch(pluck(f, 8192, { fundamental: 0.3 }), SR, { minFreq: t * 0.75, maxFreq: t * 1.33, minClarity: 0.75, narrow: true, downsample: ds });
+    assert.ok(r && Math.abs(centsBetween(r.freq, f)) < 1, `narrow ${midi} ${t.toFixed(1)}: ${r && centsBetween(r.freq, f).toFixed(2)}`);
+  }
+}
+console.log('ok: narrow search');

@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=6';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=6';
-import { IntonationCheck } from './intonation.js?v=6';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=7';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=7';
+import { IntonationCheck } from './intonation.js?v=7';
 
-const VERSION = 6;
+const VERSION = 7;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
@@ -241,7 +241,18 @@ function tick(now) {
   const inst = INSTRUMENTS[state.instrument];
   const isBass = !!inst.bass;
   const lowest = midiToFreq(Math.min(...currentTuning().notes), state.a4);
-  const result = detectPitch(audio.buf, audio.ctx.sampleRate, {
+  // In intonation mode we know the note to expect, so only search around it. This
+  // stops the reading flipping to the octave below (the open string ringing along)
+  // or above (an overtone), which made the 12th fret jumpy.
+  const target = check?.target();
+  const result = detectPitch(audio.buf, audio.ctx.sampleRate, target ? {
+    minRms: threshold,
+    minClarity: 0.75,
+    narrow: true,
+    minFreq: target * 0.75,
+    maxFreq: target * 1.33,
+    downsample: isBass ? 2 : 1,
+  } : {
     minRms: threshold,
     minClarity: 0.85,
     minFreq: Math.min(isBass ? 30 : 60, lowest * 0.8),
@@ -310,7 +321,10 @@ function renderSteps() {
 function showIntonationReading(freq, rms) {
   const before = check.step;
   const res = check.feed(freq, rms);
-  if (check.step !== before) renderSteps();
+  if (check.step !== before) {
+    recent.length = 0; // start the next step with a clean median filter
+    renderSteps();
+  }
   const target = check.target() ?? check.fretted;
   const cents = res.captured || check.step === 'done' ? res.cents : centsBetween(freq, target);
 

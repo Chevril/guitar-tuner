@@ -33,6 +33,18 @@ export function detectPitch(input, inputRate, opts = {}) {
     nsdf[tau] = m > 0 ? (2 * acf) / m : 0;
   }
 
+  // When the caller knows roughly which note to expect (a narrow range), just take the
+  // strongest peak inside that range. The zero-crossing search below can run off the
+  // end of a short range.
+  if (opts.narrow) {
+    let best = -1;
+    for (let t = minLag + 1; t < maxLag; t++) {
+      if (nsdf[t] > nsdf[t - 1] && nsdf[t] >= nsdf[t + 1] && (best < 0 || nsdf[t] > nsdf[best])) best = t;
+    }
+    if (best < 0) return null;
+    return finish(nsdf, best, maxLag, sampleRate, minClarity, rms);
+  }
+
   // Collect the highest point between each positive-going and negative-going zero crossing.
   const peaks = [];
   let tau = 1;
@@ -53,6 +65,10 @@ export function detectPitch(input, inputRate, opts = {}) {
   const pick = peaks.find((p) => p >= minLag && nsdf[p] >= k * highest);
   if (pick === undefined) return null;
 
+  return finish(nsdf, pick, maxLag, sampleRate, minClarity, rms);
+}
+
+function finish(nsdf, pick, maxLag, sampleRate, minClarity, rms) {
   // Parabolic interpolation for sub-sample accuracy.
   let lag = pick, clarity = nsdf[pick];
   if (pick > 0 && pick < maxLag) {

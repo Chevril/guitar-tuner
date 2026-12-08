@@ -53,4 +53,26 @@ const feedN = (chk, f, n = 12, jitter = 1) => {
   feedN(chk, at(chk.open * 2, 2));
   assert.equal(chk.result(864).advice, 'ok');
 }
+// A pluck that builds up over several readings is still recognised as a new note.
+{
+  const chk = new IntonationCheck(40);
+  feedN(chk, midiToFreq(40));
+  const f = at(chk.open * 2, 5);
+  for (let i = 0; i < 20; i++) chk.feed(chk.open * 2, 0.05 * Math.pow(0.95, i)); // open string decaying
+  for (const rms of [0.04, 0.055, 0.075, 0.1, 0.12]) chk.feed(f, rms); // gradual attack
+  for (let i = 0; i < 12; i++) chk.feed(at(f, (i % 3 - 1)), 0.12 * Math.pow(0.97, i));
+  assert.equal(chk.step, 'done', 'gradual pluck captured');
+  assert.equal(chk.result(648).advice, 'back');
+}
+// A couple of stray readings don't stop a capture.
+{
+  const chk = new IntonationCheck(40);
+  feedN(chk, midiToFreq(40));
+  const f = chk.open * 2;
+  chk.feed(f, 0.01);
+  const offsets = [0, 1, -1, 25, 0, 1, -30, 0, -1, 1, 0];
+  offsets.forEach((c, i) => chk.feed(at(f, c), 0.3 * Math.pow(0.97, i)));
+  assert.equal(chk.step, 'done', 'outliers trimmed');
+  assert.ok(Math.abs(chk.result(648).cents) < 2);
+}
 console.log('ok: intonation tests passed');
