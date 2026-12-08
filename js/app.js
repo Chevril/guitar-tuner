@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=4';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=4';
-import { IntonationCheck } from './intonation.js?v=4';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=5';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=5';
+import { IntonationCheck } from './intonation.js?v=5';
 
-const VERSION = 4;
+const VERSION = 5;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
@@ -28,7 +28,8 @@ let shownCents = 0;
 let lastCompute = 0;
 let check = null;
 let startedAt = 0;
-let loudest = 0; // highest input level seen since starting // IntonationCheck while in intonation mode
+let loudest = 0;
+let noiseFloor = 0; // slowly tracked background level, so quiet mics still work // highest input level seen since starting // IntonationCheck while in intonation mode
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -216,8 +217,13 @@ function tick(now) {
   const level = Math.sqrt(sumSq / audio.buf.length);
   loudest = Math.max(loudest, level);
   const track = audio.stream.getAudioTracks()[0];
-  els.debug.textContent = `v${VERSION} · audio ${audio.ctx.state} · ${audio.ctx.sampleRate} Hz · mic ${track?.readyState}${track?.muted ? ' (muted)' : ''} · level ${level.toFixed(4)} · peak ${loudest.toFixed(4)}`;
-  els.level.style.width = `${Math.min(100, Math.sqrt(level / 0.3) * 100)}%`;
+  els.debug.textContent = `v${VERSION} · audio ${audio.ctx.state} · ${audio.ctx.sampleRate} Hz · mic ${track?.readyState}${track?.muted ? ' (muted)' : ''} · level ${level.toFixed(4)} · peak ${loudest.toFixed(4)} · gate ${Math.max(0.00015, noiseFloor * 2.5).toFixed(4)}`;
+  // Track the background level: drop quickly to quiet moments, rise slowly.
+  noiseFloor = noiseFloor === 0 ? level : (level < noiseFloor ? level : noiseFloor * 0.995 + level * 0.005);
+  const threshold = Math.max(0.00015, noiseFloor * 2.5);
+  // Meter in decibels, -80 dB to -10 dB, so quiet phone mics still show movement.
+  const db = 20 * Math.log10(Math.max(level, 1e-6));
+  els.level.style.width = `${Math.max(0, Math.min(100, ((db + 80) / 70) * 100))}%`;
   if (loudest < 1e-5 && now - startedAt > 3000) {
     els.hint.textContent = audio.ctx.state !== 'running'
       ? 'Audio is paused. Tap Stop, then Start again'
@@ -226,7 +232,8 @@ function tick(now) {
   }
   const isBass = state.instrument === 'bass';
   const result = detectPitch(audio.buf, audio.ctx.sampleRate, {
-    minRms: 0.002,
+    minRms: threshold,
+    minClarity: 0.85,
     minFreq: isBass ? 30 : 60,
     maxFreq: isBass ? 450 : 1400,
     downsample: isBass ? 2 : 1,
@@ -389,6 +396,7 @@ function stop() {
   audio.wakeLock?.release().catch(() => {});
   Object.assign(audio, { ctx: null, analyser: null, stream: null, wakeLock: null });
   loudest = 0;
+  noiseFloor = 0;
   els.level.style.width = '0';
   els.start.textContent = 'Start tuning';
   els.start.classList.remove('on');

@@ -46,3 +46,14 @@ const noise = Float32Array.from({ length: 4096 }, () => 0.2 * (Math.random() * 2
 assert.equal(detectPitch(noise, SR), null);
 
 console.log(`ok: ${count} cases, worst error ${worst.toFixed(3)} cents`);
+
+// Very quiet input (like an iPhone mic with gain control off) still works with a low gate.
+{
+  const f = midiToFreq(40);
+  const quiet = pluck(f, 4096, { noise: 0.0001 }).map((v) => v * 0.004);
+  const r = detectPitch(quiet, SR, { minRms: 0.00015, minClarity: 0.85, minFreq: 60, maxFreq: 1400 });
+  assert.ok(r && Math.abs(centsBetween(r.freq, f)) < 1, 'quiet low E detected');
+  const hiss = Float32Array.from({ length: 4096 }, () => 0.001 * (Math.random() * 2 - 1));
+  assert.equal(detectPitch(hiss, SR, { minRms: 0.00015, minClarity: 0.85 }), null, 'quiet hiss ignored');
+  console.log('ok: quiet input');
+}
