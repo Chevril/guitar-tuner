@@ -60,3 +60,23 @@ footer { display: flex; justify-content: space-between; align-items: center; col
 .ref { display: flex; align-items: center; gap: 10px; }
 .ref button { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--panel); color: var(--text); font-size: 18px; }
 .freq { font-variant-numeric: tabular-nums; }
+
+[hidden] { display: none !important; }
+.into { display: flex; flex-direction: column; gap: 12px; }
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; counter-reset: step; }
+.steps li { counter-increment: step; background: var(--panel); border-radius: 12px; padding: 10px 12px 10px 44px;
+  position: relative; color: var(--muted); font-size: 15px; line-height: 1.35; }
+.steps li::before { content: counter(step); position: absolute; left: 12px; top: 9px; width: 22px; height: 22px;
+  border-radius: 50%; border: 2px solid currentColor; text-align: center; font-size: 13px; line-height: 19px; font-weight: 700; }
+.steps li.current { color: var(--text); box-shadow: 0 0 0 2px var(--accent) inset; }
+.steps li.done { color: var(--good); }
+.steps li.done::before { content: "✓"; }
+.steps li .got { float: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.result { border-radius: 14px; padding: 14px; font-size: 17px; line-height: 1.4; background: var(--panel); }
+.result.ok { box-shadow: 0 0 0 2px var(--good) inset; }
+.result.adjust { box-shadow: 0 0 0 2px var(--accent) inset; }
+.result strong { display: block; font-size: 20px; margin-bottom: 4px; }
+.actions { display: flex; gap: 8px; }
+.actions button { flex: 1; border: 0; border-radius: 10px; padding: 10px 6px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; }
+.scale { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
+.scale select { flex: 1; padding: 8px 10px; font-size: 15px; }

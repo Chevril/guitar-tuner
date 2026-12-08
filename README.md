@@ -1,11 +1,14 @@
 # Guitar & bass tuner
 
-A mobile web tuner for 6-string guitar and 4-string bass, with an intonation helper planned.
+A mobile web tuner for 6-string guitar and 4-string bass, with an intonation helper.
 
 - **Guitar tunings:** Standard, Drop D, E♭ Standard, D Standard, Drop C, DADGAD, Open G
 - **Bass tunings:** Standard, Drop D, E♭ Standard, D Standard
 - Auto string detection, or tap a string to lock to it
 - Adjustable reference pitch (A4 = 415–466 Hz)
+- **Intonation mode:** tune the open string, play the 12th-fret harmonic, then the fretted 12th.
+  The app compares the fretted note with the harmonic and says which way to move the saddle,
+  with a rough distance based on your scale length.
 
 Pitch detection uses the McLeod Pitch Method (`js/pitch.js`).
 
@@ -17,3 +20,4 @@ Phones only allow the microphone on https (or localhost).
 ## Tests
 
 `node test/pitch.test.mjs` checks detection on synthetic plucked tones for every string in every tuning.
+`node test/intonation.test.mjs` checks the intonation steps and saddle advice.

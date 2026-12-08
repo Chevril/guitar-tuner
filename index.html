@@ -17,6 +17,10 @@
         <button data-instrument="bass" aria-pressed="false">Bass</button>
       </div>
       <select id="tuning" aria-label="Tuning"></select>
+      <div id="mode" class="segmented" role="group" aria-label="Mode">
+        <button data-mode="tune" aria-pressed="true">Tune</button>
+        <button data-mode="intonation" aria-pressed="false">Intonation</button>
+      </div>
     </header>
 
     <section id="gauge" class="gauge" aria-live="polite">
@@ -47,6 +51,23 @@
     <p id="hint" class="hint">Tap Start and allow the microphone</p>
 
     <div id="strings" class="strings" aria-label="Strings. Tap one to lock to it"></div>
+
+    <section id="into" class="into" hidden>
+      <ol id="into-steps" class="steps">
+        <li data-step="open"><b>Tune the open string</b> until it holds green.</li>
+        <li data-step="harmonic"><b>12th-fret harmonic:</b> touch the string lightly right above the 12th fret and pluck.</li>
+        <li data-step="fretted"><b>Fretted 12th:</b> press the string down at the 12th fret and pluck normally.</li>
+      </ol>
+      <div id="into-result" class="result" hidden></div>
+      <div class="actions">
+        <button id="into-skip">Skip harmonic</button>
+        <button id="into-redo">Start again</button>
+        <button id="into-next">Next string</button>
+      </div>
+      <label class="scale">Scale length
+        <select id="scale"></select>
+      </label>
+    </section>
 
     <button id="start" class="start">Start tuning</button>
 

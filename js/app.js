@@ -1,7 +1,13 @@
 import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js';
-import { INSTRUMENTS, noteName, noteOctave } from './tunings.js';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js';
+import { IntonationCheck } from './intonation.js';
 
 const IN_TUNE_CENTS = 3;
+const STEP_HINTS = {
+  open: 'Step 1: tune the open string',
+  harmonic: 'Step 2: play the 12th-fret harmonic',
+  fretted: 'Step 3: play the fretted 12th',
+};
 const SETTINGS_KEY = 'tuner-settings-v1';
 
 const state = {
@@ -9,6 +15,8 @@ const state = {
   tuningId: 'standard',
   a4: 440,
   lockedString: null, // index into tuning notes, or null for auto
+  mode: 'tune', // or 'intonation'
+  scale: { guitar: 648, bass: 864 }, // mm
   listening: false,
 };
 
@@ -17,6 +25,7 @@ const recent = []; // recent detected frequencies, for a median filter
 let lastHeard = 0;
 let shownCents = 0;
 let lastCompute = 0;
+let check = null; // IntonationCheck while in intonation mode
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -34,6 +43,14 @@ const els = {
   a4Down: $('a4-down'),
   a4Up: $('a4-up'),
   gauge: $('gauge'),
+  mode: $('mode'),
+  into: $('into'),
+  steps: $('into-steps'),
+  result: $('into-result'),
+  skip: $('into-skip'),
+  redo: $('into-redo'),
+  next: $('into-next'),
+  scale: $('scale'),
 };
 
 function loadSettings() {
@@ -42,12 +59,13 @@ function loadSettings() {
     if (saved.instrument in INSTRUMENTS) state.instrument = saved.instrument;
     if (currentTunings().some((t) => t.id === saved.tuningId)) state.tuningId = saved.tuningId;
     if (saved.a4 >= 415 && saved.a4 <= 466) state.a4 = saved.a4;
+    if (saved.scale) Object.assign(state.scale, saved.scale);
   } catch { /* ignore bad saved data */ }
 }
 
 function saveSettings() {
-  const { instrument, tuningId, a4 } = state;
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ instrument, tuningId, a4 }));
+  const { instrument, tuningId, a4, scale } = state;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ instrument, tuningId, a4, scale }));
 }
 
 const currentTunings = () => INSTRUMENTS[state.instrument].tunings;
@@ -66,6 +84,20 @@ function renderControls() {
   }
   els.tuning.value = currentTuning().id;
   els.a4.textContent = `A4 = ${state.a4} Hz`;
+  for (const btn of els.mode.querySelectorAll('button')) {
+    btn.setAttribute('aria-pressed', btn.dataset.mode === state.mode);
+  }
+  els.scale.innerHTML = '';
+  for (const sc of SCALES[state.instrument]) {
+    const opt = document.createElement('option');
+    opt.value = sc.mm;
+    opt.textContent = sc.label;
+    els.scale.append(opt);
+  }
+  els.scale.value = state.scale[state.instrument];
+  els.into.hidden = state.mode !== 'intonation';
+  if (state.mode === 'intonation') startCheck();
+  else check = null;
   renderStrings();
 }
 
@@ -80,7 +112,12 @@ function renderStrings(activeIndex = null) {
     if (state.lockedString === i) b.classList.add('locked');
     if (activeIndex === i) b.classList.add('active');
     b.addEventListener('click', () => {
-      state.lockedString = state.lockedString === i ? null : i;
+      if (state.mode === 'intonation') {
+        state.lockedString = i;
+        startCheck();
+      } else {
+        state.lockedString = state.lockedString === i ? null : i;
+      }
       renderStrings();
       updateHintIdle();
     });
@@ -90,6 +127,10 @@ function renderStrings(activeIndex = null) {
 
 function updateHintIdle() {
   if (!state.listening) return;
+  if (check) {
+    els.hint.textContent = check.step === 'done' ? 'Done. Adjust, retune and check again' : STEP_HINTS[check.step];
+    return;
+  }
   const t = currentTuning();
   els.hint.textContent = state.lockedString === null
     ? 'Auto: play any string'
@@ -176,11 +217,97 @@ function tick(now) {
     lastHeard = now;
     recent.push(result.freq);
     if (recent.length > 5) recent.shift();
-    showReading(median(recent));
+    const freq = median(recent);
+    if (check) showIntonationReading(freq, result.rms);
+    else showReading(freq);
   } else if (now - lastHeard > 600) {
     recent.length = 0;
+    check?.silence();
     showSilence();
   }
+}
+
+function startCheck() {
+  if (state.lockedString === null) state.lockedString = 0;
+  const t = currentTuning();
+  check = new IntonationCheck(t.notes[state.lockedString], state.a4);
+  renderSteps();
+  updateHintIdle();
+}
+
+function renderSteps() {
+  if (!check) return;
+  const order = ['open', 'harmonic', 'fretted'];
+  const cur = order.indexOf(check.step);
+  const got = { open: check.open, harmonic: check.harmonic, fretted: check.fretted };
+  [...els.steps.children].forEach((li, i) => {
+    const step = order[i];
+    li.classList.toggle('current', i === cur);
+    li.classList.toggle('done', check.step === 'done' || i < cur);
+    li.querySelector('.got')?.remove();
+    if (got[step]) {
+      const span = document.createElement('span');
+      span.className = 'got';
+      span.textContent = `${got[step].toFixed(1)} Hz`;
+      li.prepend(span);
+    } else if (step === 'harmonic' && (cur > 1 || check.step === 'done')) {
+      const span = document.createElement('span');
+      span.className = 'got';
+      span.textContent = 'skipped';
+      li.prepend(span);
+    }
+  });
+  els.skip.disabled = check.step !== 'harmonic';
+  const r = check.result(state.scale[state.instrument]);
+  els.result.hidden = !r;
+  if (!r) return;
+  const t = currentTuning();
+  const name = noteName(t.notes[state.lockedString], t.flats);
+  const c = `${r.cents > 0 ? '+' : ''}${r.cents.toFixed(1)}¢`;
+  const ref = r.usedHarmonic ? 'the harmonic' : 'double the open string';
+  els.result.className = `result ${r.advice === 'ok' ? 'ok' : 'adjust'}`;
+  if (r.advice === 'ok') {
+    els.result.innerHTML = `<strong>${name} string is spot on</strong>The fretted 12th is ${c} from ${ref}. Nothing to adjust.`;
+  } else {
+    const dir = r.advice === 'back'
+      ? 'Move the saddle <b>back</b>, away from the neck (makes the string longer).'
+      : 'Move the saddle <b>forward</b>, towards the neck (makes the string shorter).';
+    const sharpFlat = r.advice === 'back' ? 'sharp' : 'flat';
+    els.result.innerHTML = `<strong>Fretted 12th is ${c} ${sharpFlat}</strong>${dir} Roughly ${r.mm.toFixed(1)} mm, but go in small turns. Then retune and check again.`;
+  }
+}
+
+function showIntonationReading(freq, rms) {
+  const before = check.step;
+  const res = check.feed(freq, rms);
+  if (check.step !== before) renderSteps();
+  const target = check.target() ?? check.fretted;
+  const cents = res.captured || check.step === 'done' ? res.cents : centsBetween(freq, target);
+
+  shownCents += (cents - shownCents) * 0.35;
+  const clamped = Math.max(-50, Math.min(50, shownCents));
+  els.needle.style.transform = `rotate(${clamped * 1.2}deg)`;
+  const inTune = Math.abs(cents) <= IN_TUNE_CENTS;
+  els.gauge.classList.toggle('in-tune', inTune && check.step !== 'done');
+  els.gauge.classList.toggle('off', !inTune && check.step !== 'done');
+
+  const heardMidi = freqToMidi(freq, state.a4);
+  const t = currentTuning();
+  els.note.textContent = noteName(heardMidi, t.flats);
+  els.octave.textContent = noteOctave(heardMidi);
+  els.cents.textContent = `${cents > 0 ? '+' : ''}${cents.toFixed(1)}¢`;
+  els.freq.textContent = target ? `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz` : '';
+  renderStringsActive(state.lockedString);
+
+  if (check.step === 'done') { updateHintIdle(); return; }
+  if (res.captured) els.hint.textContent = 'Got it. ' + STEP_HINTS[check.step];
+  else if (res.waiting) els.hint.textContent = `${STEP_HINTS[check.step]} (let the last note stop, or pluck again)`;
+  else if (res.wrongNote) {
+    const want = noteName(freqToMidi(target, state.a4), t.flats);
+    els.hint.textContent = `That sounds like ${noteName(heardMidi, t.flats)}. Expecting ${want}`;
+  } else if (check.step === 'open' && !inTune) {
+    els.hint.textContent = cents < 0 ? 'Step 1: flat. Tighten the open string' : 'Step 1: sharp. Loosen the open string';
+  } else els.hint.textContent = `${STEP_HINTS[check.step]}. Hold it…`;
 }
 
 function setBufferSize() {
@@ -234,6 +361,27 @@ function stop() {
 
 els.start.addEventListener('click', () => (state.listening ? stop() : start()));
 
+els.mode.addEventListener('click', (e) => {
+  const mode = e.target.closest('button')?.dataset.mode;
+  if (!mode || mode === state.mode) return;
+  state.mode = mode;
+  if (mode === 'tune') state.lockedString = null;
+  renderControls();
+  updateHintIdle();
+});
+els.skip.addEventListener('click', () => { check?.skipHarmonic(); renderSteps(); updateHintIdle(); });
+els.redo.addEventListener('click', () => { startCheck(); renderStrings(); });
+els.next.addEventListener('click', () => {
+  state.lockedString = ((state.lockedString ?? -1) + 1) % currentTuning().notes.length;
+  startCheck();
+  renderStrings();
+});
+els.scale.addEventListener('change', () => {
+  state.scale[state.instrument] = Number(els.scale.value);
+  saveSettings();
+  renderSteps();
+});
+
 els.instrument.addEventListener('click', (e) => {
   const inst = e.target.closest('button')?.dataset.instrument;
   if (!inst || inst === state.instrument) return;
@@ -250,6 +398,7 @@ els.tuning.addEventListener('change', () => {
   state.tuningId = els.tuning.value;
   state.lockedString = null;
   saveSettings();
+  if (state.mode === 'intonation') startCheck();
   renderStrings();
 });
 

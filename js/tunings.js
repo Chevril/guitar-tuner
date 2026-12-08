@@ -34,3 +34,20 @@ export function noteName(midi, flats = false) {
 export function noteOctave(midi) {
   return Math.floor(Math.round(midi) / 12) - 1;
 }
+
+// Common scale lengths, used to estimate how far to move a saddle.
+export const SCALES = {
+  guitar: [
+    { label: '25.5" (Fender style)', mm: 648 },
+    { label: '25" (PRS style)', mm: 635 },
+    { label: '24.75" (Gibson style)', mm: 629 },
+    { label: '24" (short scale)', mm: 610 },
+    { label: '27" (baritone)', mm: 686 },
+  ],
+  bass: [
+    { label: '34" (long scale)', mm: 864 },
+    { label: '35" (extra long)', mm: 889 },
+    { label: '32" (medium)', mm: 813 },
+    { label: '30" (short scale)', mm: 762 },
+  ],
+};
