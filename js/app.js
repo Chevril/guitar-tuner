@@ -25,7 +25,9 @@ const recent = []; // recent detected frequencies, for a median filter
 let lastHeard = 0;
 let shownCents = 0;
 let lastCompute = 0;
-let check = null; // IntonationCheck while in intonation mode
+let check = null;
+let startedAt = 0;
+let loudest = 0; // highest input level seen since starting // IntonationCheck while in intonation mode
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -43,6 +45,7 @@ const els = {
   a4Down: $('a4-down'),
   a4Up: $('a4-up'),
   gauge: $('gauge'),
+  level: $('level'),
   mode: $('mode'),
   into: $('into'),
   steps: $('into-steps'),
@@ -206,8 +209,20 @@ function tick(now) {
   lastCompute = now;
 
   audio.analyser.getFloatTimeDomainData(audio.buf);
+  let sumSq = 0;
+  for (let i = 0; i < audio.buf.length; i++) sumSq += audio.buf[i] * audio.buf[i];
+  const level = Math.sqrt(sumSq / audio.buf.length);
+  loudest = Math.max(loudest, level);
+  els.level.style.width = `${Math.min(100, Math.sqrt(level / 0.3) * 100)}%`;
+  if (loudest < 1e-5 && now - startedAt > 3000) {
+    els.hint.textContent = audio.ctx.state !== 'running'
+      ? 'Audio is paused. Tap Stop, then Start again'
+      : 'No sound is reaching the tuner. Check the mic isn\'t blocked or in use by another app';
+    return;
+  }
   const isBass = state.instrument === 'bass';
   const result = detectPitch(audio.buf, audio.ctx.sampleRate, {
+    minRms: 0.002,
     minFreq: isBass ? 30 : 60,
     maxFreq: isBass ? 450 : 1400,
     downsample: isBass ? 2 : 1,
@@ -324,20 +339,35 @@ async function requestWakeLock() {
 }
 
 async function start() {
+  // iOS Safari only lets audio start inside the tap itself, so the AudioContext
+  // must be created and resumed before anything is awaited.
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const resumed = ctx.resume();
+  audio.ctx = ctx;
   try {
     audio.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   } catch (err) {
+    ctx.close();
+    audio.ctx = null;
     els.hint.textContent = 'Microphone access was blocked. Allow it in your browser settings and try again.';
     return;
   }
-  audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
-  await audio.ctx.resume();
-  const src = audio.ctx.createMediaStreamSource(audio.stream);
-  audio.analyser = audio.ctx.createAnalyser();
+  await Promise.race([resumed, new Promise((r) => setTimeout(r, 1000))]);
+  const src = ctx.createMediaStreamSource(audio.stream);
+  audio.analyser = ctx.createAnalyser();
+  audio.analyser.smoothingTimeConstant = 0;
   setBufferSize();
   src.connect(audio.analyser);
+  // Safari only processes nodes that lead to the speakers, so route through a silent gain.
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  audio.analyser.connect(mute);
+  mute.connect(ctx.destination);
+  // iOS can suspend audio (calls, Siri, locking the screen). Try to bring it back.
+  ctx.onstatechange = () => { if (state.listening && ctx.state !== 'running') ctx.resume().catch(() => {}); };
+  startedAt = performance.now();
 
   state.listening = true;
   els.start.textContent = 'Stop';
@@ -353,6 +383,8 @@ function stop() {
   audio.ctx?.close();
   audio.wakeLock?.release().catch(() => {});
   Object.assign(audio, { ctx: null, analyser: null, stream: null, wakeLock: null });
+  loudest = 0;
+  els.level.style.width = '0';
   els.start.textContent = 'Start tuning';
   els.start.classList.remove('on');
   showSilence();
@@ -411,7 +443,10 @@ els.a4Down.addEventListener('click', () => changeA4(-1));
 els.a4Up.addEventListener('click', () => changeA4(1));
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.listening) requestWakeLock();
+  if (document.visibilityState === 'visible' && state.listening) {
+    requestWakeLock();
+    audio.ctx?.resume().catch(() => {});
+  }
 });
 
 loadSettings();

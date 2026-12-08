@@ -80,3 +80,5 @@ footer { display: flex; justify-content: space-between; align-items: center; col
 .actions button { flex: 1; border: 0; border-radius: 10px; padding: 10px 6px; background: var(--panel); color: var(--text); font: inherit; font-size: 14px; }
 .scale { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
 .scale select { flex: 1; padding: 8px 10px; font-size: 15px; }
+.meter { height: 4px; background: #2c333d; border-radius: 2px; margin-top: 10px; overflow: hidden; }
+.level { height: 100%; width: 0; background: var(--muted); transition: width .05s linear; }
