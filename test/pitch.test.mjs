@@ -18,13 +18,16 @@ function pluck(freq, n, { fundamental = 1, noise = 0.01, phase = 0 } = {}) {
 
 let worst = 0, count = 0;
 for (const [instName, inst] of Object.entries(INSTRUMENTS)) {
-  const n = instName === 'bass' ? 8192 : 4096;
-  const opts = instName === 'bass' ? { minFreq: 30, maxFreq: 450, downsample: 2 } : { minFreq: 60, maxFreq: 1400 };
+  // Mirrors the settings in app.js.
+  const n = inst.bass || instName === 'guitar7' ? 8192 : 4096;
+  const lowest = midiToFreq(Math.min(...inst.tunings.flatMap((t) => t.notes)));
+  const minFreq = Math.min(inst.bass ? 30 : 60, lowest * 0.8);
+  const opts = inst.bass ? { minFreq, maxFreq: 450, downsample: 2 } : { minFreq, maxFreq: 1400 };
   const midis = new Set(inst.tunings.flatMap((t) => t.notes));
   for (const midi of midis) {
     for (const detune of [-30, -7, 0, 4, 25]) {
       const f = midiToFreq(midi) * Math.pow(2, detune / 1200);
-      for (const fundamental of [1, 0.3]) { // also a weak fundamental, as on low bass strings
+      for (const fundamental of [1, 0.3, 0.1]) { // also a weak fundamental, as on low bass strings
         const r = detectPitch(pluck(f, n, { fundamental, phase: 0.7 }), SR, opts);
         assert.ok(r, `${instName} midi ${midi} detune ${detune} fund ${fundamental}: no pitch`);
         const err = Math.abs(centsBetween(r.freq, f));

@@ -1,13 +1,12 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=5';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=5';
-import { IntonationCheck } from './intonation.js?v=5';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=6';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=6';
+import { IntonationCheck } from './intonation.js?v=6';
 
-const VERSION = 5;
+const VERSION = 6;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
-  harmonic: 'Step 2: play the 12th-fret harmonic',
-  fretted: 'Step 3: play the fretted 12th',
+  fretted: 'Step 2: play the fretted 12th',
 };
 const SETTINGS_KEY = 'tuner-settings-v1';
 
@@ -17,7 +16,7 @@ const state = {
   a4: 440,
   lockedString: null, // index into tuning notes, or null for auto
   mode: 'tune', // or 'intonation'
-  scale: { guitar: 648, bass: 864 }, // mm
+  scale: { guitar: 648, guitar7: 648, bass: 864, bass5: 864 }, // mm
   listening: false,
 };
 
@@ -53,7 +52,6 @@ const els = {
   into: $('into'),
   steps: $('into-steps'),
   result: $('into-result'),
-  skip: $('into-skip'),
   redo: $('into-redo'),
   next: $('into-next'),
   scale: $('scale'),
@@ -155,6 +153,17 @@ function pickString(freq) {
   return best;
 }
 
+// Ease the needle towards the reading so it glides instead of jumping. A big change
+// (a new string) snaps straight there; tiny wobbles under half a cent are ignored.
+function moveNeedle(cents) {
+  const diff = cents - shownCents;
+  if (Math.abs(diff) > 40) shownCents = cents;
+  else if (Math.abs(diff) > 0.5) shownCents += diff * 0.18;
+  const clamped = Math.max(-50, Math.min(50, shownCents));
+  els.needle.style.transform = `rotate(${clamped * 1.2}deg)`;
+  return shownCents;
+}
+
 function median(arr) {
   const s = [...arr].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
@@ -167,24 +176,23 @@ function showReading(freq) {
   const cents = centsBetween(freq, target);
   const heardMidi = freqToMidi(freq, state.a4);
 
-  shownCents += (cents - shownCents) * 0.35;
-  const clamped = Math.max(-50, Math.min(50, shownCents));
-  els.needle.style.transform = `rotate(${clamped * 1.2}deg)`;
+  // Show the smoothed value so the number and colour settle with the needle.
+  const shown = moveNeedle(cents);
 
-  const inTune = Math.abs(cents) <= IN_TUNE_CENTS;
+  const inTune = Math.abs(shown) <= IN_TUNE_CENTS;
   els.gauge.classList.toggle('in-tune', inTune);
   els.gauge.classList.toggle('off', !inTune);
 
   els.note.textContent = noteName(heardMidi, t.flats);
   els.octave.textContent = noteOctave(heardMidi);
-  els.cents.textContent = `${cents > 0 ? '+' : ''}${cents.toFixed(1)}¢`;
+  els.cents.textContent = `${shown > 0.5 ? '+' : ''}${Math.round(shown)}¢`;
   els.freq.textContent = `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz`;
 
   const targetName = noteName(t.notes[idx], t.flats);
   if (inTune) els.hint.textContent = `${targetName} is in tune`;
   else if (cents < -50) els.hint.textContent = `Well below ${targetName}. Tighten`;
   else if (cents > 50) els.hint.textContent = `Well above ${targetName}. Loosen`;
-  else els.hint.textContent = cents < 0 ? `Flat. Tighten towards ${targetName}` : `Sharp. Loosen towards ${targetName}`;
+  else els.hint.textContent = shown < 0 ? `Flat. Tighten towards ${targetName}` : `Sharp. Loosen towards ${targetName}`;
 
   renderStringsActive(idx);
 }
@@ -230,11 +238,13 @@ function tick(now) {
       : 'No sound is reaching the tuner. Check the mic isn\'t blocked or in use by another app';
     return;
   }
-  const isBass = state.instrument === 'bass';
+  const inst = INSTRUMENTS[state.instrument];
+  const isBass = !!inst.bass;
+  const lowest = midiToFreq(Math.min(...currentTuning().notes), state.a4);
   const result = detectPitch(audio.buf, audio.ctx.sampleRate, {
     minRms: threshold,
     minClarity: 0.85,
-    minFreq: isBass ? 30 : 60,
+    minFreq: Math.min(isBass ? 30 : 60, lowest * 0.8),
     maxFreq: isBass ? 450 : 1400,
     downsample: isBass ? 2 : 1,
   });
@@ -242,7 +252,7 @@ function tick(now) {
   if (result) {
     lastHeard = now;
     recent.push(result.freq);
-    if (recent.length > 5) recent.shift();
+    if (recent.length > 7) recent.shift();
     const freq = median(recent);
     if (check) showIntonationReading(freq, result.rms);
     else showReading(freq);
@@ -263,9 +273,9 @@ function startCheck() {
 
 function renderSteps() {
   if (!check) return;
-  const order = ['open', 'harmonic', 'fretted'];
+  const order = ['open', 'fretted'];
   const cur = order.indexOf(check.step);
-  const got = { open: check.open, harmonic: check.harmonic, fretted: check.fretted };
+  const got = { open: check.open, fretted: check.fretted };
   [...els.steps.children].forEach((li, i) => {
     const step = order[i];
     li.classList.toggle('current', i === cur);
@@ -276,21 +286,15 @@ function renderSteps() {
       span.className = 'got';
       span.textContent = `${got[step].toFixed(1)} Hz`;
       li.prepend(span);
-    } else if (step === 'harmonic' && (cur > 1 || check.step === 'done')) {
-      const span = document.createElement('span');
-      span.className = 'got';
-      span.textContent = 'skipped';
-      li.prepend(span);
     }
   });
-  els.skip.disabled = check.step !== 'harmonic';
   const r = check.result(state.scale[state.instrument]);
   els.result.hidden = !r;
   if (!r) return;
   const t = currentTuning();
   const name = noteName(t.notes[state.lockedString], t.flats);
   const c = `${r.cents > 0 ? '+' : ''}${r.cents.toFixed(1)}¢`;
-  const ref = r.usedHarmonic ? 'the harmonic' : 'double the open string';
+  const ref = 'one octave above the open string';
   els.result.className = `result ${r.advice === 'ok' ? 'ok' : 'adjust'}`;
   if (r.advice === 'ok') {
     els.result.innerHTML = `<strong>${name} string is spot on</strong>The fretted 12th is ${c} from ${ref}. Nothing to adjust.`;
@@ -310,10 +314,9 @@ function showIntonationReading(freq, rms) {
   const target = check.target() ?? check.fretted;
   const cents = res.captured || check.step === 'done' ? res.cents : centsBetween(freq, target);
 
-  shownCents += (cents - shownCents) * 0.35;
-  const clamped = Math.max(-50, Math.min(50, shownCents));
-  els.needle.style.transform = `rotate(${clamped * 1.2}deg)`;
-  const inTune = Math.abs(cents) <= IN_TUNE_CENTS;
+  const shown = res.captured || check.step === 'done' ? cents : moveNeedle(cents);
+  if (res.captured || check.step === 'done') moveNeedle(cents);
+  const inTune = Math.abs(shown) <= IN_TUNE_CENTS;
   els.gauge.classList.toggle('in-tune', inTune && check.step !== 'done');
   els.gauge.classList.toggle('off', !inTune && check.step !== 'done');
 
@@ -321,7 +324,7 @@ function showIntonationReading(freq, rms) {
   const t = currentTuning();
   els.note.textContent = noteName(heardMidi, t.flats);
   els.octave.textContent = noteOctave(heardMidi);
-  els.cents.textContent = `${cents > 0 ? '+' : ''}${cents.toFixed(1)}¢`;
+  els.cents.textContent = `${shown > 0 ? '+' : ''}${shown.toFixed(1)}¢`;
   els.freq.textContent = target ? `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz` : '';
   renderStringsActive(state.lockedString);
 
@@ -339,7 +342,7 @@ function showIntonationReading(freq, rms) {
 function setBufferSize() {
   if (!audio.analyser) return;
   // Low bass notes need a longer window to see at least two full cycles.
-  audio.analyser.fftSize = state.instrument === 'bass' ? 8192 : 4096;
+  audio.analyser.fftSize = INSTRUMENTS[state.instrument].bass || state.instrument === 'guitar7' ? 8192 : 4096;
   audio.buf = new Float32Array(audio.analyser.fftSize);
 }
 
@@ -414,7 +417,6 @@ els.mode.addEventListener('click', (e) => {
   renderControls();
   updateHintIdle();
 });
-els.skip.addEventListener('click', () => { check?.skipHarmonic(); renderSteps(); updateHintIdle(); });
 els.redo.addEventListener('click', () => { startCheck(); renderStrings(); });
 els.next.addEventListener('click', () => {
   state.lockedString = ((state.lockedString ?? -1) + 1) % currentTuning().notes.length;

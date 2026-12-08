@@ -21,44 +21,36 @@ const feedN = (chk, f, n = 12, jitter = 1) => {
   assert.equal(feedN(chk, at(e, 20)).captured, false, 'open string out of tune is not captured');
   assert.equal(chk.step, 'open');
   assert.ok(feedN(chk, at(e, 1)).captured);
-  assert.equal(chk.step, 'harmonic');
+  assert.equal(chk.step, 'fretted');
   assert.equal(chk.feed(e * 1.5).wrongNote, true, 'a fifth is flagged as the wrong note');
-  assert.ok(feedN(chk, chk.open * 2).captured);
-  assert.ok(feedN(chk, at(chk.harmonic, 10)).captured);
+  assert.ok(feedN(chk, at(chk.open * 2, 10)).captured);
   const r = chk.result(648);
   assert.equal(r.advice, 'back');
   assert.ok(Math.abs(r.cents - 10) < 1, `cents ${r.cents}`);
   assert.ok(r.mm > 3 && r.mm < 4.5, `mm ${r.mm}`);
 }
-// A ringing harmonic is not mistaken for the fretted note.
+// The open string still ringing (or its octave overtone) is not taken as the fretted note.
 {
   const chk = new IntonationCheck(40);
   feedN(chk, midiToFreq(40));
-  feedN(chk, chk.open * 2);
-  assert.equal(chk.step, 'fretted');
   let r;
-  for (let i = 0; i < 30; i++) r = chk.feed(chk.harmonic, 0.2 * Math.pow(0.97, i));
+  for (let i = 0; i < 30; i++) r = chk.feed(chk.open * 2, 0.2 * Math.pow(0.97, i));
   assert.equal(r.waiting, true);
-  assert.equal(chk.step, 'fretted', 'still waiting for the fretted note');
+  assert.equal(chk.step, 'fretted', 'still waiting for a fresh pluck');
 }
-// Fretted flat by 6 cents -> forward. Skipping the harmonic uses open x 2.
+// Fretted flat by 6 cents -> forward.
 {
   const chk = new IntonationCheck(64);
   feedN(chk, midiToFreq(64));
-  chk.skipHarmonic();
-  assert.equal(chk.step, 'fretted');
   feedN(chk, at(chk.open * 2, -6));
-  const r = chk.result(648);
-  assert.equal(r.advice, 'forward');
-  assert.equal(r.usedHarmonic, false);
+  assert.equal(chk.result(648).advice, 'forward');
 }
-// Within 3 cents -> ok. Unsteady notes are not captured.
+// 5-string bass low B: within 3 cents -> ok. Unsteady notes are not captured.
 {
-  const chk = new IntonationCheck(28); // bass low E
-  feedN(chk, midiToFreq(28));
+  const chk = new IntonationCheck(23);
+  feedN(chk, midiToFreq(23));
   assert.equal(feedN(chk, chk.open * 2, 12, 6).captured, false, 'wobbly note is not captured');
-  feedN(chk, chk.open * 2);
-  feedN(chk, at(chk.harmonic, 2));
+  feedN(chk, at(chk.open * 2, 2));
   assert.equal(chk.result(864).advice, 'ok');
 }
 console.log('ok: intonation tests passed');
