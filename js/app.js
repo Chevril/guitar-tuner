@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=8';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=8';
-import { IntonationCheck } from './intonation.js?v=8';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=9';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=9';
+import { IntonationCheck } from './intonation.js?v=9';
 
-const VERSION = 8;
+const VERSION = 9;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: tune the open string',
@@ -63,6 +63,7 @@ const els = {
   redo: $('into-redo'),
   next: $('into-next'),
   scale: $('scale'),
+  scaleRow: $('scale-row'),
 };
 
 function loadSettings() {
@@ -110,6 +111,7 @@ function renderControls() {
   }
   els.scale.value = state.scale[state.instrument];
   els.into.hidden = state.mode !== 'intonation';
+  els.scaleRow.hidden = state.mode !== 'intonation';
   if (state.mode === 'intonation') startCheck();
   else check = null;
   renderStrings();

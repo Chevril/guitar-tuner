@@ -5,7 +5,7 @@
 // the string is too short, so the saddle moves back (away from the neck); flat means
 // it moves forward.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=8';
+import { midiToFreq, centsBetween } from './pitch.js?v=9';
 
 export const IN_TUNE_CENTS = 3;
 const WINDOW = 6;         // readings needed (about 0.25 s)
