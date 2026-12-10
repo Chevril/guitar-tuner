@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=11';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=11';
-import { IntonationCheck, PLUCKS } from './intonation.js?v=11';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=12';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=12';
+import { IntonationCheck, PLUCKS } from './intonation.js?v=12';
 
-const VERSION = 11;
+const VERSION = 12;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: pluck the open string',
@@ -583,6 +583,10 @@ document.addEventListener('visibilitychange', () => {
     audio.ctx?.resume().catch(() => {});
   }
 });
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
+}
 
 loadSettings();
 renderControls();

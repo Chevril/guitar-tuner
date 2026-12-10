@@ -1,5 +1,5 @@
-import { IntonationCheck, PLUCKS } from '../js/intonation.js?v=11';
-import { midiToFreq, centsBetween } from '../js/pitch.js?v=11';
+import { IntonationCheck, PLUCKS } from '../js/intonation.js?v=12';
+import { midiToFreq, centsBetween } from '../js/pitch.js?v=12';
 import assert from 'node:assert/strict';
 
 const at = (f, cents) => f * Math.pow(2, cents / 1200);

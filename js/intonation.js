@@ -9,7 +9,7 @@
 // so each pluck is measured only after its attack, over its steady sustain, and the
 // plucks are averaged. That's what makes repeat checks agree with each other.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=11';
+import { midiToFreq, centsBetween } from './pitch.js?v=12';
 
 export const IN_TUNE_CENTS = 3;
 export const PLUCKS = { open: 2, fretted: 3 };

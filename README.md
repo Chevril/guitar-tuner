@@ -24,3 +24,9 @@ Phones only allow the microphone on https (or localhost).
 
 `node test/pitch.test.mjs` checks detection on synthetic plucked tones for every string in every tuning.
 `node test/intonation.test.mjs` checks the intonation steps and saddle advice.
+
+## Releasing
+
+Bump the version number everywhere it appears (`?v=N` in `index.html` and the JS imports,
+`VERSION` in `js/app.js`, `V` in `sw.js`) so phones fetch fresh files. `sw.js` keeps a copy
+for offline use.
