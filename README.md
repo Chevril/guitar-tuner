@@ -8,7 +8,8 @@ A mobile web tuner for 6- and 7-string guitar and 4- and 5-string bass, with an 
 - **5-string bass tunings:** Standard (low B), Drop A, B♭ Standard
 - Auto string detection, or tap a string to lock to it
 - Adjustable reference pitch (A4 = 415–466 Hz)
-- **Intonation mode:** tune the open string, then play the fretted 12th.
+- **Intonation mode:** pluck the open string twice, then the fretted 12th three times.
+  Each pluck is measured after its attack, over its sustain, and the plucks are averaged.
   The app compares the fretted note with the octave of the open string and says which way to move the saddle,
   with a rough distance based on your scale length.
 

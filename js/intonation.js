@@ -1,17 +1,24 @@
 // Intonation check for one string:
-//   1. tune the open string,
-//   2. play the fretted note at the 12th fret.
+//   1. pluck the open string a couple of times,
+//   2. pluck the fretted note at the 12th fret a few times.
 // The fretted note should be exactly one octave above the open string. Sharp means
 // the string is too short, so the saddle moves back (away from the neck); flat means
 // it moves forward.
+//
+// A plucked string starts a little sharp and settles, and each pluck differs a bit,
+// so each pluck is measured only after its attack, over its steady sustain, and the
+// plucks are averaged. That's what makes repeat checks agree with each other.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=9';
+import { midiToFreq, centsBetween } from './pitch.js?v=10';
 
 export const IN_TUNE_CENTS = 3;
-const WINDOW = 6;         // readings needed (about 0.25 s)
-const TRIM = 1;           // ignore this many outliers at each end of the window
-const MAX_SPREAD = 8;     // cents: how steady the rest must be to capture it
-const MAX_OFF_TARGET = 80; // cents: further than this is probably the wrong note
+export const PLUCKS = { open: 2, fretted: 3 };
+const ATTACK_MS = 300;      // ignore the start of each pluck
+const MAX_MS = 2000;        // measure at most this long per pluck
+const END_LEVEL = 0.3;      // a pluck ends when it fades below 30% of its peak
+const MIN_READINGS = 8;     // about a third of a second of steady sustain
+const MAX_OFF_TARGET = 80;  // cents: further than this is probably the wrong note
+const OPEN_TOLERANCE = 10;  // cents: the open string must be roughly in tune first
 
 export const STEPS = ['open', 'fretted', 'done'];
 
@@ -23,11 +30,11 @@ export class IntonationCheck {
 
   reset() {
     this.step = 'open';
+    this.measured = { open: [], fretted: [] }; // frequencies, one per good pluck
+    this.pluck = null;        // the pluck being measured
+    this.quietest = Infinity; // quietest level since the last pluck started
     this.open = null;
     this.fretted = null;
-    this.readings = [];
-    this.awaitingNewNote = false;
-    this.quietest = Infinity;
   }
 
   // The frequency the current step is aiming for.
@@ -37,69 +44,98 @@ export class IntonationCheck {
     return null;
   }
 
-  // After a capture the old note may still be ringing (a harmonic sounds just like
-  // the fretted note), so wait for silence or a fresh pluck before listening again.
-  silence() { this.readings = []; this.awaitingNewNote = false; this.quietest = Infinity; }
-
-  // Move on by hand. On the open step, use the given reading if it's close to the
-  // open note, otherwise assume the string is in tune. On the fretted step, use the
-  // given reading if it's close to the octave.
-  advance(freq) {
-    const target = this.target();
-    const near = freq && Math.abs(centsBetween(freq, target)) <= MAX_OFF_TARGET;
-    if (this.step === 'open') {
-      this.open = near ? freq : target;
-      this.step = 'fretted';
-    } else if (this.step === 'fretted' && near) {
-      this.fretted = freq;
-      this.step = 'done';
-    } else return;
-    this.readings = [];
-    this.awaitingNewNote = true;
-    this.quietest = Infinity;
+  // Cents of each good pluck so far for a step, against that step's reference.
+  pluckCents(step) {
+    const ref = step === 'open' ? this.openTarget : (this.open ?? this.openTarget) * 2;
+    return this.measured[step].map((f) => centsBetween(f, ref));
   }
 
-  // Feed one detected frequency and its loudness (RMS).
-  // Returns { cents, captured, wrongNote, waiting }.
-  feed(freq, rms = 0) {
+  // No sound for a while: finish any pluck that was being measured.
+  silence() {
+    const out = this.finishPluck();
+    this.quietest = Infinity;
+    return out;
+  }
+
+  // Feed one detected frequency, the input level, and the time in ms.
+  // Returns { cents, phase, measured, rejected } where phase is one of
+  // 'waiting' (pluck the string), 'attack', 'measuring', 'wrong-note', 'tune-first'.
+  feed(freq, level, now) {
     const target = this.target();
-    if (!target) return { cents: 0, captured: false, wrongNote: false };
+    if (!target) return { cents: 0, phase: 'done' };
     const cents = centsBetween(freq, target);
-    if (this.awaitingNewNote) {
-      // A fresh pluck is a clear rise above the quietest level since the last capture.
-      // (A pluck can take a few readings to build up, so don't compare frame to frame.)
-      this.quietest = Math.min(this.quietest, rms);
-      const plucked = rms > this.quietest * 2;
-      if (!plucked) return { cents, captured: false, wrongNote: Math.abs(cents) > MAX_OFF_TARGET, waiting: true };
-      this.awaitingNewNote = false;
-    }
-    if (Math.abs(cents) > MAX_OFF_TARGET) {
-      this.readings = [];
-      return { cents, captured: false, wrongNote: true };
-    }
-    this.readings.push(freq);
-    if (this.readings.length > WINDOW) this.readings.shift();
-    if (this.readings.length < WINDOW) return { cents, captured: false, wrongNote: false };
+    let finished = null;
 
-    const centsList = this.readings.map((f) => centsBetween(f, target)).sort((a, b) => a - b);
-    const core = centsList.slice(TRIM, centsList.length - TRIM);
-    const spread = core[core.length - 1] - core[0];
-    if (spread > MAX_SPREAD) return { cents, captured: false, wrongNote: false };
+    // A fresh pluck: a clear rise above the quietest level since the last one, or the
+    // first sound after silence. (The fading tail of a pluck never starts a new one.)
+    if (this.quietest === Infinity || level > this.quietest * 2) {
+      if (this.pluck) finished = this.finishPluck();
+      if (this.step === 'done') return { cents, phase: 'done', ...finished };
+      this.pluck = { start: now, peak: level, cents: [] };
+      this.quietest = level;
+    }
+    this.quietest = Math.min(this.quietest, level);
+    const p = this.pluck;
+    if (!p) return { cents, phase: 'waiting', ...finished };
+    p.peak = Math.max(p.peak, level);
 
-    const steady = median(this.readings);
-    const steadyCents = centsBetween(steady, target);
+    if (level < p.peak * END_LEVEL || now - p.start > MAX_MS) {
+      finished = this.finishPluck();
+      return { cents, phase: 'waiting', ...finished };
+    }
+    if (now - p.start < ATTACK_MS) return { cents, phase: 'attack', ...finished };
+    if (Math.abs(cents) > MAX_OFF_TARGET) return { cents, phase: 'wrong-note', ...finished };
+    if (this.step === 'open' && Math.abs(cents) > OPEN_TOLERANCE) {
+      return { cents, phase: 'tune-first', ...finished };
+    }
+    p.cents.push(cents);
+    return { cents, phase: 'measuring', ...finished };
+  }
+
+  // Close the current pluck. Returns { measured: cents } if it was long and steady
+  // enough to count, { rejected: true } if not, or {} if there was nothing to close.
+  finishPluck() {
+    const p = this.pluck;
+    this.pluck = null;
+    if (!p || this.step === 'done') return {};
+    if (p.cents.length < MIN_READINGS) return p.cents.length ? { rejected: true } : {};
+    const c = trimmedMean(p.cents);
+    const target = this.target();
+    this.measured[this.step].push(target * Math.pow(2, c / 1200));
+    if (this.measured[this.step].length >= PLUCKS[this.step]) this.completeStep();
+    return { measured: c };
+  }
+
+  completeStep() {
     if (this.step === 'open') {
-      if (Math.abs(steadyCents) > IN_TUNE_CENTS) return { cents, captured: false, wrongNote: false };
-      this.open = steady;
+      this.open = meanFreq(this.measured.open);
       this.step = 'fretted';
     } else if (this.step === 'fretted') {
-      this.fretted = steady;
+      this.fretted = meanFreq(this.measured.fretted);
       this.step = 'done';
     }
-    this.readings = [];
-    this.awaitingNewNote = true;
-    this.quietest = Infinity;
-    return { cents: steadyCents, captured: true, wrongNote: false };
+    this.pluck = null;
+    // Keep tracking the level, so the last pluck still ringing can't start the next step.
+  }
+
+  // Move on by hand with whatever has been measured. On the open step with nothing
+  // measured, assume the string is in tune. On the fretted step, at least one pluck
+  // (or a pluck in progress with enough sustain) is needed. Returns true if it moved.
+  advance() {
+    if (this.step === 'done') return false;
+    const p = this.pluck;
+    if (p && p.cents.length >= MIN_READINGS / 2) {
+      this.measured[this.step].push(this.target() * Math.pow(2, trimmedMean(p.cents) / 1200));
+    }
+    this.pluck = null;
+    if (this.step === 'open') {
+      if (!this.measured.open.length) this.measured.open.push(this.openTarget);
+      this.completeStep();
+      return true;
+    }
+    if (!this.measured.fretted.length) return false;
+    this.completeStep();
+    return true;
   }
 
   // scaleMm: the guitar's scale length, used to estimate how far to move the saddle.
@@ -108,14 +144,26 @@ export class IntonationCheck {
     const cents = centsBetween(this.fretted, this.open * 2);
     // Moving the saddle by d changes the fretted/open ratio by about d / scale.
     const mm = (scaleMm * Math.abs(cents) * Math.LN2) / 1200;
+    const spread = (list) => (list.length > 1 ? Math.max(...list) - Math.min(...list) : 0);
+    const variation = Math.max(spread(this.pluckCents('open')), spread(this.pluckCents('fretted')));
     let advice;
     if (Math.abs(cents) <= IN_TUNE_CENTS) advice = 'ok';
     else advice = cents > 0 ? 'back' : 'forward';
-    return { cents, mm, advice };
+    return { cents, mm, advice, variation, plucks: this.measured.fretted.length };
   }
 }
 
-function median(arr) {
-  const s = [...arr].sort((a, b) => a - b);
-  return s[Math.floor(s.length / 2)];
+// Average of the middle 60% of the values, which ignores stray readings.
+function trimmedMean(values) {
+  const s = [...values].sort((a, b) => a - b);
+  const cut = Math.floor(s.length * 0.2);
+  const core = s.slice(cut, s.length - cut);
+  return core.reduce((a, b) => a + b, 0) / core.length;
+}
+
+function meanFreq(freqs) {
+  // Average in log space (cents), which is how pitch differences add up.
+  const ref = freqs[0];
+  const c = freqs.reduce((sum, f) => sum + centsBetween(f, ref), 0) / freqs.length;
+  return ref * Math.pow(2, c / 1200);
 }

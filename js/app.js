@@ -1,12 +1,12 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=9';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=9';
-import { IntonationCheck } from './intonation.js?v=9';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=10';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=10';
+import { IntonationCheck, PLUCKS } from './intonation.js?v=10';
 
-const VERSION = 9;
+const VERSION = 10;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
-  open: 'Step 1: tune the open string',
-  fretted: 'Step 2: play the fretted 12th',
+  open: 'Step 1: pluck the open string',
+  fretted: 'Step 2: pluck the fretted 12th',
 };
 const SETTINGS_KEY = 'tuner-settings-v1';
 
@@ -322,16 +322,24 @@ function tick(now) {
     return;
   }
 
-  if (result && !fading) {
+  if (result && check) {
+    lastHeard = now;
+    recent.push(result.freq);
+    if (recent.length > 5) recent.shift();
+    showIntonationReading(median(recent), result.freq, level, now);
+  } else if (result && !fading) {
     lastHeard = now;
     recent.push(result.freq);
     if (recent.length > 5) recent.shift();
     const freq = median(recent);
-    if (check) showIntonationReading(freq, result.rms);
-    else showReading(freq, now);
+    showReading(freq, now);
   } else if (now - lastHeard > 600) {
     recent.length = 0;
-    check?.silence();
+    if (check) {
+      const before = check.step;
+      const out = check.silence();
+      afterIntonationFeed(out, before);
+    }
     showSilence();
   }
 }
@@ -348,54 +356,64 @@ function renderSteps() {
   if (!check) return;
   const order = ['open', 'fretted'];
   const cur = order.indexOf(check.step);
-  const got = { open: check.open, fretted: check.fretted };
   [...els.steps.children].forEach((li, i) => {
     const step = order[i];
     li.classList.toggle('current', i === cur);
     li.classList.toggle('done', check.step === 'done' || i < cur);
     li.querySelector('.got')?.remove();
-    if (got[step]) {
-      const span = document.createElement('span');
-      span.className = 'got';
-      span.textContent = `${got[step].toFixed(1)} Hz`;
-      li.prepend(span);
-    }
+    const cents = check.pluckCents(step);
+    const span = document.createElement('span');
+    span.className = 'got';
+    const dots = Array.from({ length: PLUCKS[step] }, (_, k) =>
+      k < cents.length ? `${cents[k] > 0 ? '+' : ''}${cents[k].toFixed(1)}` : '○');
+    span.textContent = dots.join('  ');
+    li.prepend(span);
   });
   els.advance.disabled = check.step === 'done';
-  els.advance.textContent = check.step === 'open' ? 'Skip to 12th fret' : 'Use this note';
+  els.advance.textContent = check.step === 'open' ? 'Skip to 12th fret' : 'Finish now';
   const r = check.result(state.scale[state.instrument]);
   els.result.hidden = !r;
   if (!r) return;
   const t = currentTuning();
   const name = noteName(t.notes[state.lockedString], t.flats);
   const c = `${r.cents > 0 ? '+' : ''}${r.cents.toFixed(1)}¢`;
-  const ref = 'one octave above the open string';
+  // The distance is only an estimate, so round it to the nearest half millimetre.
+  const mm = Math.max(0.5, Math.round(r.mm * 2) / 2);
+  const shaky = r.variation > 4
+    ? ` <span class="note-small">Your plucks varied by ${r.variation.toFixed(0)}¢, so this is less certain. Pluck the same way each time, with steady finger pressure.</span>`
+    : '';
   els.result.className = `result ${r.advice === 'ok' ? 'ok' : 'adjust'}`;
   if (r.advice === 'ok') {
-    els.result.innerHTML = `<strong>${name} string is spot on</strong>The fretted 12th is ${c} from ${ref}. Nothing to adjust.`;
+    els.result.innerHTML = `<strong>${name} string is spot on</strong>The fretted 12th is ${c} from the open string's octave. Nothing to adjust.${shaky}`;
   } else {
     const dir = r.advice === 'back'
       ? 'Move the saddle <b>back</b>, away from the neck (makes the string longer).'
       : 'Move the saddle <b>forward</b>, towards the neck (makes the string shorter).';
     const sharpFlat = r.advice === 'back' ? 'sharp' : 'flat';
-    els.result.innerHTML = `<strong>Fretted 12th is ${c} ${sharpFlat}</strong>${dir} Roughly ${r.mm.toFixed(1)} mm, but go in small turns. Then retune and check again.`;
+    els.result.innerHTML = `<strong>Fretted 12th is ${c} ${sharpFlat}</strong>${dir} About ${mm.toFixed(1)} mm. Then retune and check again.${shaky}`;
   }
 }
 
-function showIntonationReading(freq, rms) {
-  const before = check.step;
-  const res = check.feed(freq, rms);
-  if (check.step !== before) {
-    recent.length = 0; // start the next step with a clean median filter
+// Handle what a feed or silence returned: chime and refresh when a pluck counts.
+function afterIntonationFeed(out, before) {
+  if (out.measured !== undefined || check.step !== before) {
+    if (check.step !== before) recent.length = 0;
     ping();
     renderSteps();
   }
-  const target = check.target() ?? check.fretted;
-  const cents = res.captured || check.step === 'done' ? res.cents : centsBetween(freq, target);
+  if (out.rejected) els.hint.textContent = 'That one was too short. Pluck again and let it ring';
+}
 
-  const shown = res.captured || check.step === 'done' ? cents : moveNeedle(cents);
-  if (res.captured || check.step === 'done') moveNeedle(cents);
+function showIntonationReading(freq, rawFreq, level, now) {
+  const before = check.step;
+  const out = check.feed(rawFreq, level, now);
+  afterIntonationFeed(out, before);
+
+  const target = check.target() ?? check.open * 2;
+  const cents = centsBetween(freq, target);
+  const shown = moveNeedle(cents);
   const inTune = Math.abs(shown) <= IN_TUNE_CENTS;
+  const measuring = out.phase === 'measuring';
   els.gauge.classList.toggle('in-tune', inTune && check.step !== 'done');
   els.gauge.classList.toggle('off', !inTune && check.step !== 'done');
 
@@ -404,18 +422,20 @@ function showIntonationReading(freq, rms) {
   els.note.textContent = noteName(heardMidi, t.flats);
   els.octave.textContent = noteOctave(heardMidi);
   els.cents.textContent = `${shown > 0 ? '+' : ''}${shown.toFixed(1)}¢`;
-  els.freq.textContent = target ? `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz` : '';
+  els.freq.textContent = `${freq.toFixed(2)} Hz → ${target.toFixed(2)} Hz`;
   renderStringsActive(state.lockedString);
 
   if (check.step === 'done') { updateHintIdle(); return; }
-  if (res.captured) els.hint.textContent = 'Got it. ' + STEP_HINTS[check.step];
-  else if (res.waiting) els.hint.textContent = `${STEP_HINTS[check.step]} (let the last note stop, or pluck again)`;
-  else if (res.wrongNote) {
-    const want = noteName(freqToMidi(target, state.a4), t.flats);
-    els.hint.textContent = `That sounds like ${noteName(heardMidi, t.flats)}. Expecting ${want}`;
-  } else if (check.step === 'open' && !inTune) {
-    els.hint.textContent = cents < 0 ? 'Step 1: flat. Tighten the open string' : 'Step 1: sharp. Loosen the open string';
-  } else els.hint.textContent = `${STEP_HINTS[check.step]}. Hold it…`;
+  if (out.rejected) return;
+  const n = check.measured[check.step].length + 1;
+  const which = `${STEP_HINTS[check.step]} (${n} of ${PLUCKS[check.step]})`;
+  if (out.measured !== undefined || check.step !== before) els.hint.textContent = `Got it. ${which}`;
+  else if (out.phase === 'wrong-note') {
+    els.hint.textContent = `That sounds like ${noteName(heardMidi, t.flats)}. Expecting ${noteName(freqToMidi(target, state.a4), t.flats)}`;
+  } else if (out.phase === 'tune-first') {
+    els.hint.textContent = cents < 0 ? 'Open string is flat. Tune it up first' : 'Open string is sharp. Tune it down first';
+  } else if (measuring || out.phase === 'attack') els.hint.textContent = `${which}: measuring, let it ring…`;
+  else els.hint.textContent = which;
 }
 
 function setBufferSize() {
@@ -504,10 +524,8 @@ els.next.addEventListener('click', () => {
 });
 els.advance.addEventListener('click', () => {
   if (!check || check.step === 'done') return;
-  const before = check.step;
-  check.advance(recent.length ? median(recent) : null);
-  if (check.step === before) {
-    els.hint.textContent = 'Play the fretted 12th first, then tap Use this note';
+  if (!check.advance()) {
+    els.hint.textContent = 'Pluck the fretted 12th at least once first';
     return;
   }
   recent.length = 0;

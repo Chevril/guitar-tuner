@@ -1,5 +1,5 @@
-import { detectPitch, midiToFreq, centsBetween } from '../js/pitch.js';
-import { INSTRUMENTS } from '../js/tunings.js';
+import { detectPitch, midiToFreq, centsBetween } from '../js/pitch.js?v=10';
+import { INSTRUMENTS } from '../js/tunings.js?v=10';
 import assert from 'node:assert/strict';
 
 const SR = 48000;
