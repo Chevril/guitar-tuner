@@ -1,5 +1,5 @@
-import { IntonationCheck, PLUCKS } from '../js/intonation.js?v=10';
-import { midiToFreq, centsBetween } from '../js/pitch.js?v=10';
+import { IntonationCheck, PLUCKS } from '../js/intonation.js?v=11';
+import { midiToFreq, centsBetween } from '../js/pitch.js?v=11';
 import assert from 'node:assert/strict';
 
 const at = (f, cents) => f * Math.pow(2, cents / 1200);
@@ -70,7 +70,7 @@ function pluck(chk, freq, clock, { attackCents = 8, noise = 1.5, ms = 2500, peak
   pluck(chk, midiToFreq(40) * 1.5, { now: clock.now + 1000 });
   assert.equal(chk.measured.open.length, 0, 'wrong note not counted');
   chk.silence();
-  const short = pluck(chk, midiToFreq(40), clock, { ms: 450 });
+  const short = pluck(chk, midiToFreq(40), clock, { ms: 250 });
   chk.silence();
   assert.equal(chk.measured.open.length, 0, 'short pluck not counted');
 }
@@ -97,5 +97,19 @@ function pluck(chk, freq, clock, { attackCents = 8, noise = 1.5, ms = 2500, peak
   for (let i = 0; i < PLUCKS.open; i++) pluck(chk, midiToFreq(23), clock);
   for (let i = 0; i < PLUCKS.fretted; i++) pluck(chk, at(chk.open * 2, 1.5), clock);
   assert.equal(chk.result(864).advice, 'ok');
+}
+// Fretted notes that die away quickly (high strings, phone mics) still register.
+for (const tau of [300, 500]) {
+  const clock = { now: 0 };
+  const chk = new IntonationCheck(64);
+  chk.advance();
+  for (let i = 0; i < 3; i++) {
+    for (let t = 0; t < 1200; t += 60) {
+      chk.feed(at(chk.open * 2, 6 * Math.exp(-t / 90) + rand(1)), 0.08 * Math.exp(-t / tau) + (t < 60 ? 0.1 : 0), clock.now);
+      clock.now += 60;
+    }
+  }
+  chk.silence(); // the last pluck is closed when the sound stops
+  assert.equal(chk.step, 'done', `fast decay ${tau} ms registers`);
 }
 console.log('ok: intonation tests passed');

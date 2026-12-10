@@ -9,14 +9,15 @@
 // so each pluck is measured only after its attack, over its steady sustain, and the
 // plucks are averaged. That's what makes repeat checks agree with each other.
 
-import { midiToFreq, centsBetween } from './pitch.js?v=10';
+import { midiToFreq, centsBetween } from './pitch.js?v=11';
 
 export const IN_TUNE_CENTS = 3;
 export const PLUCKS = { open: 2, fretted: 3 };
-const ATTACK_MS = 300;      // ignore the start of each pluck
-const MAX_MS = 2000;        // measure at most this long per pluck
-const END_LEVEL = 0.3;      // a pluck ends when it fades below 30% of its peak
-const MIN_READINGS = 8;     // about a third of a second of steady sustain
+const ATTACK_MS = 150;      // ignore the start of each pluck
+const MAX_MS = 1500;        // measure at most this long per pluck
+const END_LEVEL = 0.08;     // a pluck ends when it fades below 8% of its post-attack level
+const MIN_READINGS = 4;     // at least this many readings...
+const MIN_SPAN_MS = 150;    // ...covering at least this long
 const MAX_OFF_TARGET = 80;  // cents: further than this is probably the wrong note
 const OPEN_TOLERANCE = 10;  // cents: the open string must be roughly in tune first
 
@@ -35,6 +36,7 @@ export class IntonationCheck {
     this.quietest = Infinity; // quietest level since the last pluck started
     this.open = null;
     this.fretted = null;
+    this.lastPluck = null;
   }
 
   // The frequency the current step is aiming for.
@@ -71,23 +73,26 @@ export class IntonationCheck {
     if (this.quietest === Infinity || level > this.quietest * 2) {
       if (this.pluck) finished = this.finishPluck();
       if (this.step === 'done') return { cents, phase: 'done', ...finished };
-      this.pluck = { start: now, peak: level, cents: [] };
+      this.pluck = { start: now, peak: 0, cents: [], first: 0, last: 0 };
       this.quietest = level;
     }
     this.quietest = Math.min(this.quietest, level);
     const p = this.pluck;
     if (!p) return { cents, phase: 'waiting', ...finished };
+    if (now - p.start < ATTACK_MS) return { cents, phase: 'attack', ...finished };
+    // The level is judged from after the attack: the pick's click makes a loud spike
+    // that would otherwise make the note seem to fade far too soon.
     p.peak = Math.max(p.peak, level);
-
     if (level < p.peak * END_LEVEL || now - p.start > MAX_MS) {
       finished = this.finishPluck();
       return { cents, phase: 'waiting', ...finished };
     }
-    if (now - p.start < ATTACK_MS) return { cents, phase: 'attack', ...finished };
     if (Math.abs(cents) > MAX_OFF_TARGET) return { cents, phase: 'wrong-note', ...finished };
     if (this.step === 'open' && Math.abs(cents) > OPEN_TOLERANCE) {
       return { cents, phase: 'tune-first', ...finished };
     }
+    if (!p.cents.length) p.first = now;
+    p.last = now;
     p.cents.push(cents);
     return { cents, phase: 'measuring', ...finished };
   }
@@ -98,7 +103,10 @@ export class IntonationCheck {
     const p = this.pluck;
     this.pluck = null;
     if (!p || this.step === 'done') return {};
-    if (p.cents.length < MIN_READINGS) return p.cents.length ? { rejected: true } : {};
+    this.lastPluck = { readings: p.cents.length, ms: p.last - p.first };
+    if (p.cents.length < MIN_READINGS || p.last - p.first < MIN_SPAN_MS) {
+      return p.cents.length ? { rejected: true } : {};
+    }
     const c = trimmedMean(p.cents);
     const target = this.target();
     this.measured[this.step].push(target * Math.pow(2, c / 1200));
@@ -124,7 +132,7 @@ export class IntonationCheck {
   advance() {
     if (this.step === 'done') return false;
     const p = this.pluck;
-    if (p && p.cents.length >= MIN_READINGS / 2) {
+    if (p && p.cents.length >= 2) {
       this.measured[this.step].push(this.target() * Math.pow(2, trimmedMean(p.cents) / 1200));
     }
     this.pluck = null;

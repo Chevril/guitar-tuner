@@ -1,8 +1,8 @@
-import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=10';
-import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=10';
-import { IntonationCheck, PLUCKS } from './intonation.js?v=10';
+import { detectPitch, freqToMidi, midiToFreq, centsBetween } from './pitch.js?v=11';
+import { INSTRUMENTS, SCALES, noteName, noteOctave } from './tunings.js?v=11';
+import { IntonationCheck, PLUCKS } from './intonation.js?v=11';
 
-const VERSION = 10;
+const VERSION = 11;
 const IN_TUNE_CENTS = 3;
 const STEP_HINTS = {
   open: 'Step 1: pluck the open string',
@@ -270,7 +270,7 @@ function tick(now) {
   const level = Math.sqrt(sumSq / audio.buf.length);
   loudest = Math.max(loudest, level);
   const track = audio.stream.getAudioTracks()[0];
-  els.debug.textContent = `v${VERSION} · audio ${audio.ctx.state} · ${audio.ctx.sampleRate} Hz · mic ${track?.readyState}${track?.muted ? ' (muted)' : ''} · level ${level.toFixed(4)} · peak ${loudest.toFixed(4)} · gate ${Math.max(0.00015, noiseFloor * 2.5).toFixed(4)}`;
+  els.debug.textContent = `v${VERSION} · audio ${audio.ctx.state} · ${audio.ctx.sampleRate} Hz · mic ${track?.readyState}${track?.muted ? ' (muted)' : ''} · level ${level.toFixed(4)} · peak ${loudest.toFixed(4)} · gate ${Math.max(0.00015, noiseFloor * 2.5).toFixed(4)}${check?.lastPluck ? ` · last pluck ${check.lastPluck.readings} readings, ${check.lastPluck.ms} ms` : ''}`;
   // Track the background level: drop quickly to quiet moments, rise slowly.
   noiseFloor = noiseFloor === 0 ? level : (level < noiseFloor ? level : noiseFloor * 0.995 + level * 0.005);
   const threshold = Math.max(0.00015, noiseFloor * 2.5);
